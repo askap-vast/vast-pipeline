@@ -26,6 +26,7 @@ def _start_cluster():
     logger.info(f"scheduler_port: {s.DASK_SCHEDULER_PORT}")
     logger.info(f"dashboard_host: {s.DASK_DASHBOARD_HOST}")
     logger.info(f"dashboard_port: {s.DASK_DASHBOARD_PORT}")
+    logger.info(f"local_directory: {s.DASK_LOCAL_DIRECTORY or 'dask default'}")
 
     cluster = LocalCluster(
             n_workers=int(s.DASK_NUM_WORKERS),
@@ -34,6 +35,7 @@ def _start_cluster():
             scheduler_port=int(s.DASK_SCHEDULER_PORT),
             memory_limit=s.DASK_MEM_PER_WORKER,
             dashboard_address=f"{s.DASK_DASHBOARD_HOST}:{s.DASK_DASHBOARD_PORT}",
+            local_directory=s.DASK_LOCAL_DIRECTORY,
         )
     client = Client(cluster)
     # Register our new plugin to log worker names

@@ -6,7 +6,9 @@ run.
 import os
 import operator
 import logging
-from typing import Dict
+from datetime import datetime
+from glob import glob
+from typing import Dict, Optional
 
 from astropy import units as u
 from astropy.coordinates import Angle
@@ -26,6 +28,8 @@ from vast_pipeline.utils.utils import (
     calculate_n_partitions,
     maybe_delete_file_or_dir,
     read_parquet_one_partition_per_file,
+    StopWatch,
+    TIMESTAMP_FMT,
 )
 from .association import association, parallel_association
 from .config import PipelineConfig
@@ -68,7 +72,8 @@ class Pipeline:
 
     def __init__(self, name: str, config_path: str,
                  validate_config: bool = True,
-                 skip_connect: bool = False):
+                 skip_connect: bool = False,
+                 timestamp: Optional[str] = None):
         """Initialise an instance of Pipeline with a name and configuration
         file path.
 
@@ -77,6 +82,8 @@ class Pipeline:
             config_path (str): The path to a YAML run configuration file.
             validate_config (bool, optional): Validate the run configuration
                 immediately. Defaults to True.
+            timestamp (str, optional): Prefix of the checkpoint directory,
+                matching the run's log file. Defaults to the current time.
         """
         self.name: str = name
         self.config: PipelineConfig = PipelineConfig.from_file(
@@ -93,12 +100,15 @@ class Pipeline:
 
         # Directory used to store intermediate checkpoints between pipeline
         # steps.  Cleaned up at the end of a successful run.
-        self._ckpt_dir: str = os.path.join(self.config["run"]["path"], "_checkpoints")
-        self._sources_ckpt: str = os.path.join(self._ckpt_dir, "sources_df.parquet")
-        self._new_sources_ckpt: str = os.path.join(self._ckpt_dir, "new_sources_df.parquet")
-        self._missing_sources_ckpt: str = os.path.join(self._ckpt_dir, "missing_sources_df.parquet")
-        self._pre_sigma_ckpt: str = os.path.join(self._ckpt_dir, "pre_sigma_df.parquet")
-        self._forced_sources_ckpt: str = os.path.join(self._ckpt_dir, "forced_sources_df.parquet")
+        if timestamp is None:
+            timestamp = datetime.now().strftime(TIMESTAMP_FMT)
+        self._ckpt_dir: str = os.path.join(
+            self.config["run"]["path"], f"{timestamp}_checkpoints"
+        )
+        self._sources_ckpt: str = os.path.join(self._ckpt_dir, "STEP2_associated_sources.parquet")
+        self._missing_sources_ckpt: str = os.path.join(self._ckpt_dir, "STEP3_missing_sources.parquet")
+        self._new_sources_ckpt: str = os.path.join(self._ckpt_dir, "STEP4_new_sources.parquet")
+        self._forced_sources_ckpt: str = os.path.join(self._ckpt_dir, "STEP5_forced_sources.parquet")
 
         # Connect to the DaskCluster if available
         self.dm: DaskManager = DaskManager(skip_connect=skip_connect)
@@ -143,7 +153,10 @@ class Pipeline:
             None
         """
         logger.info("Cleaning up any previous unused checkpoints")
-        maybe_delete_file_or_dir(self._ckpt_dir)
+        for old_ckpt_dir in glob(
+            os.path.join(self.config["run"]["path"], "*_checkpoints")
+        ):
+            maybe_delete_file_or_dir(old_ckpt_dir)
 
         logger.info(f"Epoch based association: {self.config.epoch_based}")
         if self.add_mode:
@@ -262,10 +275,12 @@ class Pipeline:
 
         # Hash-partition by source so each source is whole within one partition
         # for steps #3-#6. x2 leaves room for the forced measurements in step #5.
+        # TODO: Come up with a better way of determining the number of partitions
+        # needed. 
         sources_npartitions = calculate_n_partitions(
             sources_df,
             n_cpu=self.dm.num_workers,
-            partition_size_mb=10,
+            partition_size_mb=5,
         ) * 2
         with dc.set({"dataframe.shuffle.method": "p2p"}):
             sources_df = sources_df.shuffle(on="source", npartitions=sources_npartitions)
@@ -335,17 +350,25 @@ class Pipeline:
             columns=["source", "wavg_ra", "wavg_dec", "img_diff", "detection", "flux_peak"],
             )
 
+        # Dask is lazy: new_sources() only builds the task graph, the work is
+        # actually executed when the checkpoint is written.
+        step4_timer = StopWatch()
         new_sources_df = new_sources(
             missing_sources_df,
             self.config["new_sources"]["min_sigma"],
             self.config["source_monitoring"]["edge_buffer_scale"],
             p_run,
         )
+        logger.debug("Time to build step #4 task graph: %.2fs", step4_timer.reset())
 
         del missing_sources_df
 
         self.dm.checkpoint_and_restart(
             {self._new_sources_ckpt: new_sources_df},
+        )
+        logger.info(
+            "Step #4 new source analysis (execution and checkpoint) took %.2f seconds",
+            step4_timer.reset(),
         )
 
         # STEP #5: Run forced extraction/photometry if asked
@@ -392,8 +415,6 @@ class Pipeline:
         )
 
         log_total_memory_usage()
-
-        maybe_delete_file_or_dir(self._ckpt_dir)
 
         # calculate number processed images
         nr_img_processed = len(images)

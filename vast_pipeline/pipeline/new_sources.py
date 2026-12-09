@@ -304,9 +304,6 @@ def new_sources(
     #  ['VAST_0127-73A.EPOCH08.I.fits'] |
     #  ['VAST_0127-73A.EPOCH08.I.fits'] |
     # ----------------------------------+
-    timer = StopWatch()
-    debug_timer = StopWatch()
-
     logger.info("Starting new source analysis.")
 
     cols = [
@@ -352,11 +349,6 @@ def new_sources(
         new_sources_df.img_diff_time < new_sources_df.detection_time
     ]
 
-    logger.debug("Time to reset and merge image info and merge detection "
-                 "fluxes into new_sources_df: "
-                 f"{debug_timer.reset()}s"
-                 )
-
     # calculate the sigma of the source if it was placed in the
     # minimum rms region of the previous images
     new_sources_df['diff_sigma'] = (
@@ -390,12 +382,6 @@ def new_sources(
     cols = ['img_diff_rms_path', 'flux_peak', 'source', 'wavg_ra', 'wavg_dec']
     new_sources_df = parallel_get_new_high_sigma(
         new_sources_df[cols], edge_buffer=edge_buffer
-    )
-
-    logger.debug(f"Time to get rms measurements: {debug_timer.reset()}s")
-
-    logger.info(
-        'Total new source analysis time: %.2f seconds', timer.reset_init()
     )
 
     return new_sources_df

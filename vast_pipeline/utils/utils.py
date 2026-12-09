@@ -390,7 +390,10 @@ def dict_merge(
     return dct
 
 
-def timeStamped(fname, fmt="%Y-%m-%d-%H-%M-%S_{fname}"):
+TIMESTAMP_FMT = "%Y-%m-%d-%H-%M-%S"
+
+
+def timeStamped(fname, fmt=f"{TIMESTAMP_FMT}_{{fname}}"):
     return datetime.now().strftime(fmt).format(fname=fname)
 
 

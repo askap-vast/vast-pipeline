@@ -97,8 +97,7 @@ def final_operations(
     timer = StopWatch()
 
     # Each source must stay within one partition for the pair calculation.
-    sources_df = read_parquet_one_partition_per_file(sources_df_ckpt, index="source")
-    new_sources_df = pd.read_parquet(new_sources_ckpt)
+    sources_df = dd.read_parquet(sources_df_ckpt)
 
     # calculate source fields
     logger.info("Calculating statistics for sources...")
@@ -107,6 +106,7 @@ def final_operations(
     srcs_df = parallel_groupby(sources_df)
 
     # Add new high sigma. new_sources_df is small so it is merged as pandas.
+    new_sources_df = pd.read_parquet(new_sources_ckpt)
     srcs_df = srcs_df.merge(
         new_sources_df,
         left_index=True,
@@ -136,6 +136,8 @@ def final_operations(
     # add new sources
     srcs_df["new"] = srcs_df.index.isin(new_sources_df.index.values)
 
+    del new_sources_df
+
     mem_usage = get_df_memory_usage(srcs_df)
     logger.debug(f"srcs_df memory after nearest-neighbour: {mem_usage}MB")
     log_total_memory_usage()
@@ -146,9 +148,10 @@ def final_operations(
 
         pairs_dir = os.path.join(p_run.path, 'measurement_pairs.parquet')
         pairs_dir_tmp = os.path.join(pairs_dir, "tmp")
-        n_partitions, source_divisions = calculate_measurement_pair_metrics(sources_df, pairs_dir_tmp)
+        n_partitions, source_divisions = calculate_measurement_pair_metrics(sources_df_ckpt, pairs_dir_tmp)
         logger.info('Measurement pair metrics time: %.2f seconds', timer.reset())
         logger.info("Measurement pair n_partitions: %d", n_partitions)
+        dm.restart_workers()
         # calculate measurement pair metric aggregates for sources by finding
         # the row indices of the aggregate max of the abs(m) metric for each
         # flux type.

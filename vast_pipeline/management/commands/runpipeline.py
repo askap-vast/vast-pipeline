@@ -12,6 +12,7 @@ import traceback
 import warnings
 
 from argparse import ArgumentParser
+from datetime import datetime
 from typing import Optional
 from django.db import transaction
 from django.contrib.auth.models import User
@@ -24,7 +25,7 @@ from vast_pipeline.pipeline.utils import (
     backup_parquets, create_temp_config_file
 )
 from vast_pipeline.utils.utils import (
-    StopWatch, timeStamped, delete_file_or_dir
+    StopWatch, delete_file_or_dir, TIMESTAMP_FMT
 )
 from vast_pipeline.utils.delete_run import remove_forced_meas
 from vast_pipeline.models import Run
@@ -41,7 +42,8 @@ def run_pipe(
     name: str, path_name: Optional[str] = None,
     run_dj_obj: Optional[Run] = None, cli: bool = True,
     debug: bool = False, user: Optional[User] = None, full_rerun: bool = False,
-    prev_ui_status: str = 'END', skip_connect: bool = False
+    prev_ui_status: str = 'END', skip_connect: bool = False,
+    timestamp: Optional[str] = None,
 ) -> bool:
     '''
     Main function to run the pipeline.
@@ -69,6 +71,9 @@ def run_pipe(
             The previous status through the UI. Defaults to 'END'.
         skip_connect:
             Whether to skip trying to connect to Dask LocalCluster.
+        timestamp:
+            Timestamp shared by the run's log file and checkpoint directory.
+            Defaults to the current time.
 
     Returns:
         Boolean equal to `True` on a successful completion.
@@ -79,6 +84,8 @@ def run_pipe(
             config.
     '''
     path = run_dj_obj.path if run_dj_obj else path_name
+    if timestamp is None:
+        timestamp = datetime.now().strftime(TIMESTAMP_FMT)
     # set up logging for running pipeline from UI
     root_logger = logging.getLogger('')
     if not cli:
@@ -86,7 +93,7 @@ def run_pipe(
         if debug:
             root_logger.setLevel(logging.DEBUG)
         f_handler = logging.FileHandler(
-            os.path.join(path, timeStamped('log.txt')),
+            os.path.join(path, f'{timestamp}_log.txt'),
             mode='w'
         )
         f_handler.setFormatter(root_logger.handlers[0].formatter)
@@ -97,6 +104,7 @@ def run_pipe(
         config_path=os.path.join(path, 'config.yaml'),
         validate_config=False,  # delay validation
         skip_connect=skip_connect,
+        timestamp=timestamp,
     )
 
     # Forward all logging from workers to the main logger
@@ -445,9 +453,10 @@ class Command(BaseCommand):
             return_folder=True
         )
         # configure logging
+        timestamp = datetime.now().strftime(TIMESTAMP_FMT)
         root_logger = logging.getLogger('')
         f_handler = logging.FileHandler(
-            os.path.join(run_folder, timeStamped('log.txt')),
+            os.path.join(run_folder, f'{timestamp}_log.txt'),
             mode='w'
         )
         f_handler.setFormatter(root_logger.handlers[0].formatter)
@@ -473,7 +482,8 @@ class Command(BaseCommand):
             path_name=run_folder,
             debug=debug_flag,
             full_rerun=options["full_rerun"],
-            skip_connect=options["skip_connect"]
+            skip_connect=options["skip_connect"],
+            timestamp=timestamp,
         )
 
         self.stdout.write(self.style.SUCCESS('Finished'))

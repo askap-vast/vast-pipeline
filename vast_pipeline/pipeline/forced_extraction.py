@@ -294,7 +294,7 @@ def extract_from_image_and_save(
     # Set epoch for merge with sources_df
     df = df.assign(epoch=_forced_epoch(sources_meta["epoch"].dtype))
 
-    logger.debug("%s - Total extraction and upload time: %ds", image, timer.reset())
+    logger.debug("%s - Total extraction and upload time: %.3fs", image, timer.reset())
 
     df = df[sources_meta.columns].copy()
     # Image datetimes are naive UTC here, but sources_df may be tz-aware.

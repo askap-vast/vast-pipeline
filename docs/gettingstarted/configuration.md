@@ -223,6 +223,8 @@ localhost (`127.0.0.1`) at port `8786`. If a Dask cluster doesnt exist, the pipe
 
 The `DASK_NUM_WORKERS` and `DASK_THREADS_PER_WORKER` settings control the number of workers (default 7) and threads per worker (default 2) that will be initialised used when setting up a `LocalCluster` using `runlocalcluster`.
 
+The `DASK_LOCAL_DIRECTORY` setting sets the scratch directory the workers of a `LocalCluster` use, including for shuffle spill. By default dask uses `/tmp`, which may be small or subject to a quota; set this to a directory with plenty of space when processing large runs. It only applies when the cluster is started, so restart `runlocalcluster` after changing it.
+
 
 ### Pipeline
 
