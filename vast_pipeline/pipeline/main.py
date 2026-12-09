@@ -350,8 +350,6 @@ class Pipeline:
             columns=["source", "wavg_ra", "wavg_dec", "img_diff", "detection", "flux_peak"],
             )
 
-        # Dask is lazy: new_sources() only builds the task graph, the work is
-        # actually executed when the checkpoint is written.
         step4_timer = StopWatch()
         new_sources_df = new_sources(
             missing_sources_df,
