@@ -276,7 +276,7 @@ class Pipeline:
         # Hash-partition by source so each source is whole within one partition
         # for steps #3-#6. x2 leaves room for the forced measurements in step #5.
         # TODO: Come up with a better way of determining the number of partitions
-        # needed. 
+        # needed.
         sources_npartitions = calculate_n_partitions(
             sources_df,
             n_cpu=self.dm.num_workers,
