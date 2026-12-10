@@ -151,7 +151,7 @@ def calculate_measurement_pair_metrics(
     pair_cols = ["id", "flux_int", "flux_int_err",
                  "flux_peak", "flux_peak_err", "image", "datetime"]
 
-    df = dd.read_parquet(df_ckpt)
+    df = read_parquet_one_partition_per_file(df_ckpt, index="source")
 
     def _select_columns(partition):
         return partition[pair_cols].rename(columns={"image": "image_name"})
