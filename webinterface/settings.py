@@ -250,6 +250,11 @@ DASK_NUM_IO_WORKERS = env('DASK_NUM_IO_WORKERS', cast=int, default=5)
 DASK_NUM_DB_WORKERS = env('DASK_NUM_DB_WORKERS', cast=int, default=5)
 DASK_THREADS_PER_WORKER =  env('DASK_THREADS_PER_WORKER', cast=int, default=1)
 DASK_MEM_PER_WORKER = env('DASK_MEM_PER_WORKER', cast=str, default='1GB')
+# Scratch space for workers, including shuffle spill. None uses the dask
+# default (usually /tmp), which can be small or quota limited.
+DASK_LOCAL_DIRECTORY = env('DASK_LOCAL_DIRECTORY', cast=str, default=None)
+# Restarts between pipeline steps free worker memory; off by default for tests.
+DASK_RESTART_WORKERS = env('DASK_RESTART_WORKERS', cast=bool, default=not TESTING)
 
 # Logging
 LOGGING = {
@@ -296,6 +301,18 @@ LOGGING = {
         'distributed.core': {
             "level": "ERROR",
             "handlers": ['console'],
+        },
+        # 'Batched Comm Closed' tracebacks logged whenever workers restart.
+        'distributed.batched': {
+            "level": "WARNING",
+        },
+        # Logged when a worker is reaped twice during a restart; harmless.
+        'distributed.process': {
+            "level": "ERROR",
+        },
+        # A connection dropped mid-handshake, e.g. a worker killed in a restart.
+        'distributed.comm.tcp': {
+            "level": "WARNING",
         },
         'postgres_copy.copy_from': {
             "level": "INFO",

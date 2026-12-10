@@ -6,22 +6,31 @@ run.
 import os
 import operator
 import logging
-from typing import Dict
+from datetime import datetime
+from glob import glob
+from typing import Dict, Optional
 
 from astropy import units as u
 from astropy.coordinates import Angle
 
 import pandas as pd
+import pyarrow as pa
 
 from dask import dataframe as dd
-from dask.distributed import wait
+import dask.config as dc
 
 from django.conf import settings
 from django.db import transaction
 
 from vast_pipeline.daskmanager.manager import DaskManager
 from vast_pipeline.models import Run
-from vast_pipeline.utils.utils import calculate_n_partitions
+from vast_pipeline.utils.utils import (
+    calculate_n_partitions,
+    maybe_delete_file_or_dir,
+    read_parquet_one_partition_per_file,
+    StopWatch,
+    TIMESTAMP_FMT,
+)
 from .association import association, parallel_association
 from .config import PipelineConfig
 from .new_sources import new_sources
@@ -33,7 +42,6 @@ from .utils import (
     group_skyregions,
     get_parallel_assoc_image_df,
     write_parquets,
-    get_df_memory_usage,
     log_total_memory_usage,
     add_run_to_img
 )
@@ -64,7 +72,8 @@ class Pipeline:
 
     def __init__(self, name: str, config_path: str,
                  validate_config: bool = True,
-                 skip_connect: bool = False):
+                 skip_connect: bool = False,
+                 timestamp: Optional[str] = None):
         """Initialise an instance of Pipeline with a name and configuration
         file path.
 
@@ -73,6 +82,8 @@ class Pipeline:
             config_path (str): The path to a YAML run configuration file.
             validate_config (bool, optional): Validate the run configuration
                 immediately. Defaults to True.
+            timestamp (str, optional): Prefix of the checkpoint directory,
+                matching the run's log file. Defaults to the current time.
         """
         self.name: str = name
         self.config: PipelineConfig = PipelineConfig.from_file(
@@ -86,6 +97,18 @@ class Pipeline:
         self.img_epochs: Dict[str, str] = {}  # maps image names to their provided epoch
         self.add_mode: bool = False
         self.previous_parquets: Dict[str, str]
+
+        # Directory used to store intermediate checkpoints between pipeline
+        # steps.  Cleaned up at the end of a successful run.
+        if timestamp is None:
+            timestamp = datetime.now().strftime(TIMESTAMP_FMT)
+        self._ckpt_dir: str = os.path.join(
+            self.config["run"]["path"], f"{timestamp}_checkpoints"
+        )
+        self._sources_ckpt: str = os.path.join(self._ckpt_dir, "STEP2_associated_sources.parquet")
+        self._missing_sources_ckpt: str = os.path.join(self._ckpt_dir, "STEP3_missing_sources.parquet")
+        self._new_sources_ckpt: str = os.path.join(self._ckpt_dir, "STEP4_new_sources.parquet")
+        self._forced_sources_ckpt: str = os.path.join(self._ckpt_dir, "STEP5_forced_sources.parquet")
 
         # Connect to the DaskCluster if available
         self.dm: DaskManager = DaskManager(skip_connect=skip_connect)
@@ -129,6 +152,12 @@ class Pipeline:
         Returns:
             None
         """
+        logger.info("Cleaning up any previous unused checkpoints")
+        for old_ckpt_dir in glob(
+            os.path.join(self.config["run"]["path"], "*_checkpoints")
+        ):
+            maybe_delete_file_or_dir(old_ckpt_dir)
+
         logger.info(f"Epoch based association: {self.config.epoch_based}")
         if self.add_mode:
             logger.info("Running in image add mode.")
@@ -238,23 +267,42 @@ class Pipeline:
                 done_images_df,
             )
 
-            # Scatter sources_df to the cluster
-            npartitions = calculate_n_partitions(sources_df,
-                                                 n_cpu=self.dm.num_workers,
-                                                 partition_size_mb=15)
+            # Scatter sources_df to the cluster - they will be repartitioned later by source
             sources_df = dd.from_pandas(
                 sources_df.reset_index(drop=True),
-                npartitions=npartitions
-            ).sort_values(['epoch', 'datetime']).persist()
-            wait(sources_df)
+                npartitions=self.dm.num_workers
+            )
 
-        mem_usage = get_df_memory_usage(sources_df)
-        logger.debug(f"Step 2: sources_df memory usage: {mem_usage}MB")
+        # Hash-partition by source so each source is whole within one partition
+        # for steps #3-#6. x2 leaves room for the forced measurements in step #5.
+        # TODO: Come up with a better way of determining the number of partitions
+        # needed.
+        sources_npartitions = calculate_n_partitions(
+            sources_df,
+            n_cpu=self.dm.num_workers,
+            partition_size_mb=5,
+        ) * 2
+        with dc.set({"dataframe.shuffle.method": "p2p"}):
+            sources_df = sources_df.shuffle(on="source", npartitions=sources_npartitions)
+
+        # Checkpoint sources_df to disk and restart workers to clear cluster
+        # memory before step #3.
+        logger.info("Checkpointing sources_df after step #2...")
+        self.dm.checkpoint_and_restart(
+            {self._sources_ckpt: sources_df},
+            schema={"related": pa.list_(pa.string())},
+        )
+
         log_total_memory_usage()
 
-        # Obtain the number of selavy measurements for the run
-        # n_selavy_measurements = sources_df.
-        nr_selavy_measurements = sources_df["id"].unique().compute().shape[0]
+        # Get number of unique unforced measurements
+        nr_selavy_measurements = int(
+            dd.read_parquet(
+                self._sources_ckpt,
+                columns=["id"],
+                filters=[("forced", "==", False)],
+            )["id"].nunique().compute()
+        )
 
         # STEP #3: Merge sky regions and sources ready for
         # steps 4 and 5 below.
@@ -270,11 +318,16 @@ class Pipeline:
             "weight_ns",
             "flux_peak",
         ]
+
+        images_df = images_df.drop(columns=["image_dj"]).rename(columns={'image_name': 'name', 'image_datetime': 'datetime'})
         # need to make sure no forced measurments are being passed which
         # could happen in add mode, otherwise the wrong detection image is
         # assigned.
-        images_df = images_df.drop(columns=["image_dj"]).rename(columns={'image_name': 'name', 'image_datetime': 'datetime'})
-        unforced_df = sources_df.loc[sources_df["forced"] == False, missing_source_cols]
+        unforced_df = read_parquet_one_partition_per_file(
+                self._sources_ckpt,
+                columns=missing_source_cols,
+                filters=[("forced", "==", False)],
+            )
         missing_sources_df = get_src_skyregion_merged_df(
             unforced_df,
             images_df,
@@ -284,29 +337,47 @@ class Pipeline:
         del images_df
         del unforced_df
 
+        # Checkpoint the exploded form after step #3 and restart workers.
+        logger.info("Checkpointing missing_sources_df after step #3...")
+        self.dm.checkpoint_and_restart({self._missing_sources_ckpt: missing_sources_df})
+        del missing_sources_df
+
         # STEP #4 New source analysis
         logger.info("Running step #4: new source analysis...")
+        missing_sources_df = dd.read_parquet(
+            self._missing_sources_ckpt,
+            filters=[("in_primary", "==", False)],
+            columns=["source", "wavg_ra", "wavg_dec", "img_diff", "detection", "flux_peak"],
+            )
+
+        step4_timer = StopWatch()
         new_sources_df = new_sources(
             missing_sources_df,
             self.config["new_sources"]["min_sigma"],
             self.config["source_monitoring"]["edge_buffer_scale"],
             p_run,
         )
+        logger.debug("Time to build step #4 task graph: %.2fs", step4_timer.reset())
+
+        del missing_sources_df
+
+        self.dm.checkpoint_and_restart(
+            {self._new_sources_ckpt: new_sources_df},
+        )
+        logger.info(
+            "Step #4 new source analysis (execution and checkpoint) took %.2f seconds",
+            step4_timer.reset(),
+        )
 
         # STEP #5: Run forced extraction/photometry if asked
         if self.config["source_monitoring"]["monitor"]:
             logger.info("Running step #5: forced photometry...")
-            # Only the columns of missing sources we need.
-            missing_sources_df = missing_sources_df[
-                ["source", "wavg_ra", "wavg_dec", "img_diff", "flux_peak"]
-            ].persist()
-            wait(missing_sources_df)
-            (sources_df, nr_forced_measurements) = forced_extraction(
-                sources_df,
+            nr_forced_measurements = forced_extraction(
+                self._sources_ckpt,
                 self.config["measurements"]["ra_uncertainty"] / 3600.0,
                 self.config["measurements"]["dec_uncertainty"] / 3600.0,
                 p_run,
-                missing_sources_df,
+                self._missing_sources_ckpt,
                 self.config["source_monitoring"]["min_sigma"],
                 self.config["source_monitoring"]["edge_buffer_scale"],
                 self.config["source_monitoring"]["cluster_threshold"],
@@ -314,12 +385,14 @@ class Pipeline:
                 self.add_mode,
                 done_images_df,
                 done_source_ids,
+                self.dm,
+                self._forced_sources_ckpt,
             )
-            mem_usage = get_df_memory_usage(sources_df)
-            logger.debug(f"Step 5: sources_df memory usage: {mem_usage}MB")
+            self.dm.restart_workers()
             log_total_memory_usage()
-
-        del missing_sources_df
+            step6_sources_ckpt = self._forced_sources_ckpt
+        else:
+            step6_sources_ckpt = self._sources_ckpt
 
         log_total_memory_usage()
 
@@ -327,9 +400,10 @@ class Pipeline:
         # metrics and upload data to database
         logger.info("Running step #6: final operations...")
         nr_sources, nr_new_sources = final_operations(
-            sources_df,
+            step6_sources_ckpt,
             p_run,
-            new_sources_df,
+            self._new_sources_ckpt,
+            self.dm,
             self.config["variability"]["pair_metrics"],
             self.config["variability"]["source_aggregate_pair_metrics_min_abs_vs"],
             self.add_mode,
