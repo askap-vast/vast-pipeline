@@ -672,9 +672,7 @@ def parallel_groupby(df: dd.DataFrame) -> dd.DataFrame:
     metrics using Dask and returns the resulting dataframe.
 
     Args:
-        df: The sources dataframe produced by the previous pipeline stages,
-            indexed by 'source'. All the rows of a source must be in the same
-            partition so no shuffle is needed.
+        df: The sources dataframe produced by the previous pipeline stages.
 
     Returns:
         The source dataframe with the calculated metric columns.
@@ -735,6 +733,8 @@ def parallel_groupby(df: dd.DataFrame) -> dd.DataFrame:
         index=pd.Index([], name='source'),
     )
 
+    # Sources do not span multiple partitions, so we group by source within each partition
+    # to avoid a Dask shuffle.
     def _groupby_partition(part: pd.DataFrame) -> pd.DataFrame:
         if part.empty:
             return meta.copy()
@@ -1156,7 +1156,7 @@ def get_src_skyregion_merged_df(
 
     Args:
         sources_df:
-            The output of the association  step containing the
+            The output of the association step containing the
             measurements associated into sources. All the rows of a source
             must be in the same partition.
         images_df:
@@ -1194,7 +1194,7 @@ def get_src_skyregion_merged_df(
     logger.info("Creating ideal source coverage df...")
 
     # Each source's first flux and detection image come from its earliest row.
-    # So sort sourced_df by epoch, datetime here.
+    # So sort sources_df by epoch, datetime here.
     sources_df = sources_df.map_partitions(
         lambda part: part.sort_values(["epoch", "datetime"], kind="stable"),
         meta=sources_df._meta,
@@ -1868,8 +1868,7 @@ def reconstruct_association_dfs(
         ["uncertainty_ew_source", "uncertainty_ns_source"], axis=1
     ).reset_index(drop=True)
 
-    # The previous parquets store the time in ms but new measurements are in
-    # us, and concatenating tz-aware columns of different units gives object.
+    # Ensure time is stored in "us".
     for df in (sources_df, skyc1_srcs):
         df["datetime"] = pd.to_datetime(df["datetime"], utc=True).dt.as_unit("us")
 

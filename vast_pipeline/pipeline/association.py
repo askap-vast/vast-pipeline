@@ -1394,8 +1394,6 @@ def parallel_association(
 
     timer = StopWatch()
 
-    # Dask writes parquet with a schema taken from this meta, so the dtypes
-    # must match the real output (see `_set_float_dtypes`).
     meta = {
         "id": f"U{UUID_LEN_MEAS}",
         "uncertainty_ew": "f4",

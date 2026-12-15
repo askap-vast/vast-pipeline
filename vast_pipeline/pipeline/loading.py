@@ -506,11 +506,9 @@ def copy_upload_associations(
         batch_size: The batch size. Defaults to 10_000.
     """
 
-    n_associations = len(associations_df)
     n_partitions = associations_df.npartitions
     logger.info(
-        "Uploading %d total associations w/ %d partitions in batches of %d",
-        n_associations,
+        "Uploading associations from %d partitions in batches of %d",
         n_partitions,
         batch_size
     )

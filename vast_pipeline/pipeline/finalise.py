@@ -104,6 +104,7 @@ def final_operations(
     log_total_memory_usage()
 
     srcs_df = parallel_groupby(sources_df)
+    del sources_df
 
     # Add new high sigma. new_sources_df is small so it is merged as pandas.
     new_sources_df = pd.read_parquet(new_sources_ckpt)
@@ -311,23 +312,20 @@ def final_operations(
     log_total_memory_usage()
 
     if add_mode:
-        associations_df_computed = associations_df.compute()
-        # Load old associations so the already uploaded ones can be removed
-        old_associations = pd.read_parquet(previous_parquets["associations"]).rename(
-            columns={"meas_id": "id", "source_id": "source"}
+        # Load old association keys so the already uploaded ones can be removed
+        old_associations = dd.read_parquet(
+            previous_parquets["associations"],
+            columns=["source_id", "meas_id"],
+            index=False
+        ).rename(columns={"meas_id": "id", "source_id": "source"})
+        old_associations["_uploaded"] = True
+
+        associations_df_upload = associations_df.merge(
+            old_associations, on=["source", "id"], how="left"
         )
-        associations_df_upload = pd.concat(
-            [associations_df_computed, old_associations],
-            ignore_index=True
-        ).drop_duplicates(keep=False)
-        logger.debug(f"Add mode: #{associations_df_upload.shape[0]} associations to upload.")
-        # Write the deduplicated rows out and re-read them lazily so
-        # copy_upload_associations always receives a Dask DataFrame to
-        # stream-upload from.
-        dedup_ckpt = os.path.join(p_run.path, "associations_dedup_tmp.parquet")
-        associations_df_upload.to_parquet(dedup_ckpt, index=False)
-        del associations_df_upload
-        associations_df_upload = dd.read_parquet(dedup_ckpt, index=False)
+        associations_df_upload = associations_df_upload[
+            associations_df_upload["_uploaded"].isna()
+        ].drop(columns="_uploaded")
     else:
         associations_df_upload = associations_df
 

@@ -248,7 +248,7 @@ def parallel_get_new_high_sigma(
 
 
 def new_sources(
-    new_sources_df: dd.DataFrame,
+    missing_sources_df: dd.DataFrame,
     min_sigma: float,
     edge_buffer: float,
     p_run: Run,
@@ -260,8 +260,8 @@ def new_sources(
     snr value the source would have in non-detected images is also calculated.
 
     Args:
-        new_sources_df:
-            The dataframe containing the 'new sources' for each source.
+        missing_sources_df:
+            The dataframe containing the 'missing detections' for each source.
             See the source code comments for the layout of this dataframe.
         min_sigma:
             The minimum sigma value acceptable when compared to the minimum
@@ -321,7 +321,7 @@ def new_sources(
     # i.e. are the previous images sensitive enough
 
     # Merge the respective image information to the df
-    new_sources_df = new_sources_df.merge(
+    new_sources_df = missing_sources_df.merge(
         images_df[['datetime']],
         left_on='detection',
         right_on='name',

@@ -68,7 +68,6 @@ def calculate_measurement_pair_aggregate_metrics(
     columns = ["source", f"vs_abs_significant_max_{flux_type}", f"m_abs_significant_max_{flux_type}"]
     filters = [(f"vs_abs_significant_max_{flux_type}", ">=", min_vs)]
 
-    # The aggregation below is per partition so a source must not be split.
     pair_filtered = read_parquet_one_partition_per_file(
         pairs_parquet_dir, columns=columns, filters=filters
     )

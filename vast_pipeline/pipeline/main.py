@@ -430,6 +430,17 @@ class Pipeline:
             p_run.n_new_sources = nr_new_sources
             p_run.save()
 
+        logger.info("Removing checkpoint directory %s", self._ckpt_dir)
+        try:
+            maybe_delete_file_or_dir(self._ckpt_dir)
+        except OSError:
+            # The run itself succeeded; don't let it be marked as an error.
+            # Leftovers are removed at the start of the next run.
+            logger.warning(
+                "Could not remove checkpoint directory %s", self._ckpt_dir,
+                exc_info=True,
+            )
+
         if self.dm.dedicated_client:
             logger.info("Shutting down dedicated Dask Cluster...")
             self.dm.shutdown()

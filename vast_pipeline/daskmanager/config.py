@@ -32,7 +32,8 @@ dask_config['distributed']['admin']['low-level-log-length'] = 0
 
 # LocalCluster closes any worker still missing this long after it was removed
 # from the scheduler. A restart removes every worker, so if one is in progress
-# when the timer fires the workers and their nannies are killed for good.
+# when the timer fires the workers and their nannies are killed for good. This is
+# set to a long period to prevent workers from dropping our of the cluster during restarts.
 dask_config['distributed'].setdefault('deploy', {})['lost-worker-timeout'] = '365 days'
 
 # Add logging config
