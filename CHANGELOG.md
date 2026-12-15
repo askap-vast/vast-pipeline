@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 #### Added
 
+- V2: Add option to specify save location of temporary dask run files [#909](https://github.com/askap-vast/vast-pipeline/pull/909)
+- V2: Checkpoint intermediate dask dataframes to parquet after each pipeline step and restart cluster [#909](https://github.com/askap-vast/vast-pipeline/pull/909)
 - V2: Parallelise ingest of measurments to database [#893](https://github.com/askap-vast/vast-pipeline/pull/893)
 - V2: Forward logging from Dask workers to the client [#877](https://github.com/askap-vast/vast-pipeline/pull/877)
 - V2: Added functionality to throttle parallel database uploads [#852](https://github.com/askap-vast/vast-pipeline/pull/852)
@@ -22,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 #### Changed
 
+- V2: Hash-partition sources_df by source once after association and forced extraction [#909](https://github.com/askap-vast/vast-pipeline/pull/909)
 - V2: Save per image pre-load data for forced extraction to temporary parquet directory [#904](https://github.com/askap-vast/vast-pipeline/pull/904)
 - V2: Move parquet creation and database upload into same function that computes forced measurements [#904](https://github.com/askap-vast/vast-pipeline/pull/904)
 - V2: Optimise rms calculation in new_sources [#901](https://github.com/askap-vast/vast-pipeline/pull/901)
@@ -45,6 +48,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 #### Fixed
 
+- V2: Make worker restarts more reliable and reduce extraneous logging [#909](https://github.com/askap-vast/vast-pipeline/pull/909)
 - V2: Generate UUIDs in forced extraction more efficiently [#904](https://github.com/askap-vast/vast-pipeline/pull/904)
 - V2: Generate UUIDs in Associations upload more efficiently [#900](https://github.com/askap-vast/vast-pipeline/pull/900)
 - V2: Avoid expendive merge with sources_df when writing our measurement paird [#900](https://github.com/askap-vast/vast-pipeline/pull/900)
@@ -66,6 +70,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 #### List of PRs
 
+- [#909](https://github.com/askap-vast/vast-pipeline/pull/909): feat: V2: Add checkpointing to parquet and reset of `LocalCluster` workers to free memory
 - [#904](https://github.com/askap-vast/vast-pipeline/pull/904): fix: V2: Optimisations of forced_extraction step
 - [#901](https://github.com/askap-vast/vast-pipeline/pull/901): fix: V2: Optimisations of new_sources step
 - [#900](https://github.com/askap-vast/vast-pipeline/pull/900): fix: V2: Optimisations of finalise step
