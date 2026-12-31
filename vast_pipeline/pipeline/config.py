@@ -6,6 +6,7 @@ from typing import Any, Dict, List
 from django.contrib.auth.models import User
 from django.conf import settings
 from jinja2 import Environment
+import pandas as pd
 import strictyaml as yaml
 
 from vast_pipeline.utils.utils import dict_merge
@@ -549,11 +550,16 @@ class PipelineConfig:
             os.path.join(self["run"]["path"], "config_prev.yaml"),
             label="previous run config",
         )
-        if self._yaml == prev_config._yaml:
-            return True
-
-        # are the input image files different?
-        images_changed = self["inputs"]["image"] != prev_config["inputs"]["image"]
+        # Compare against images processed in the previous run
+        prev_images = pd.read_parquet(
+            os.path.join(self["run"]["path"], "images.parquet.bak"), columns=["name"]
+        )["name"]
+        images = [
+            os.path.basename(path)
+            for paths in self["inputs"]["image"].values()
+            for path in paths
+        ]
+        images_changed = set(images) != set(prev_images)
 
         # are all the non-input file configs the same?
         config_dict = self._yaml.data
